@@ -1,0 +1,149 @@
+name: Build Laravel PHP image
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GHCR after both checks (default branch only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  PHP_VERSION: '8.6.1'
+  IMAGE_REPOSITORY: laravel-php-image
+
+jobs:
+  build:
+    name: Build / ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build and load
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          tags: ${{ env.IMAGE_REPOSITORY }}:${{ env.PHP_VERSION }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=php-${{ env.PHP_VERSION }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=php-${{ env.PHP_VERSION }}-${{ matrix.arch }},mode=max
+
+      - name: Smoke test
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+          EXPECTED_PHP_VERSION: ${{ env.PHP_VERSION }}
+        run: |
+          docker run --rm --platform "$PLATFORM" "$IMAGE_REPOSITORY:$PHP_VERSION" php-fpm -t
+          docker run --rm --platform "$PLATFORM" --env EXPECTED_PHP_VERSION "$IMAGE_REPOSITORY:$PHP_VERSION" php -r '
+            if (PHP_VERSION !== getenv("EXPECTED_PHP_VERSION")) {
+                fwrite(STDERR, "Unexpected PHP version: ".PHP_VERSION.PHP_EOL);
+                exit(1);
+            }
+            foreach (["pdo_pgsql", "intl", "bcmath", "gd", "zip", "redis", "pcntl", "Zend OPcache"] as $extension) {
+                if (!extension_loaded($extension)) {
+                    fwrite(STDERR, "Missing extension: ".$extension.PHP_EOL);
+                    exit(1);
+                }
+            }
+            echo "PHP ".PHP_VERSION." with required extensions".PHP_EOL;
+          '
+
+      - name: Export image artifact
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -o pipefail
+          docker save "$IMAGE_REPOSITORY:$PHP_VERSION" | gzip > "laravel-php-image-${PHP_VERSION}-${ARCH}.tar.gz"
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: laravel-php-image-${{ env.PHP_VERSION }}-${{ matrix.arch }}
+          path: laravel-php-image-${{ env.PHP_VERSION }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish multi-platform image to GHCR
+    needs: build
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+       inputs.publish && github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Determine release image tag
+        id: metadata
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$PHP_VERSION" ]]; then
+            echo "::error::Expected Git tag v$PHP_VERSION for this Dockerfile."
+            exit 1
+          fi
+          repository="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          printf 'tag=ghcr.io/%s:%s\n' "$repository" "$PHP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the multi-platform tag
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.metadata.outputs.tag }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha,scope=php-${{ env.PHP_VERSION }}-amd64
+            type=gha,scope=php-${{ env.PHP_VERSION }}-arm64
+          push: true

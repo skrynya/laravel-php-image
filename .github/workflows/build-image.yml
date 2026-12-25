@@ -66,11 +66,15 @@ jobs:
                 fwrite(STDERR, "Unexpected PHP version: ".PHP_VERSION.PHP_EOL);
                 exit(1);
             }
-            foreach (["pdo_pgsql", "intl", "bcmath", "gd", "zip", "redis", "pcntl", "Zend OPcache"] as $extension) {
+            foreach (["pdo_pgsql", "intl", "mbstring", "bcmath", "gd", "zip", "redis", "pcntl", "Zend OPcache"] as $extension) {
                 if (!extension_loaded($extension)) {
                     fwrite(STDERR, "Missing extension: ".$extension.PHP_EOL);
                     exit(1);
                 }
+            }
+            if (!function_exists("mb_strcut") || !function_exists("mb_strimwidth") || mb_strimwidth("Привіт", 0, 3, "", "UTF-8") !== "При") {
+                fwrite(STDERR, "Multibyte functions are not working".PHP_EOL);
+                exit(1);
             }
             echo "PHP ".PHP_VERSION." with required extensions".PHP_EOL;
           '

@@ -1,7 +1,7 @@
 # Laravel PHP image
 
 Reusable PHP 8.6.1 FPM on Alpine. The image includes PHP extensions for
-PostgreSQL, Redis, images and ZIP archives, plus Supervisor and `su-exec`.
+PostgreSQL, Redis, multibyte strings (mbstring), images and ZIP archives, plus Supervisor and `su-exec`.
 Applications supply their own web server configuration, entrypoint and source.
 The space-separated `PHP_EXTENSIONS` build argument lists the bundled modules;
 PhpRedis has separate version and checksum arguments.

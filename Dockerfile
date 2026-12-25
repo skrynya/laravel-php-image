@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Bundled PHP modules installed by install-php-extensions (space-separated).
-ARG PHP_EXTENSIONS="pdo_pgsql intl bcmath gd zip pcntl opcache"
+ARG PHP_EXTENSIONS="pdo_pgsql intl mbstring bcmath gd zip pcntl opcache"
 
 # When updating PhpRedis, update these together. The checksum is for:
 # https://codeload.github.com/phpredis/phpredis/tar.gz/refs/tags/<version>
